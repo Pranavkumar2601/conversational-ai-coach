@@ -1,0 +1,309 @@
+import { signal,Injectable } from '@angular/core';
+import { sample, single } from 'rxjs';
+import { webSocket } from 'rxjs/webSocket';
+
+@Injectable({
+  providedIn: 'root',
+})
+export class Microphone {
+
+  // MediaStream represents the live input.
+  private stream : MediaStream | null = null 
+
+  private recorder: MediaRecorder | null =null // to record the media stream
+
+  private audioContext : AudioContext | null = null;
+
+  private flushPcm: (() => Promise<void>) | null = null;
+
+  readonly playbackUrl = signal<string | null>(null);
+  readonly isMuted = signal(false);
+
+  async start(mode: string): Promise<void> {
+    let nextPlaybackTime =0;
+
+    const activePlayers = new Set<AudioBufferSourceNode>();
+    
+
+    if(this.stream) return;
+
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio : true,
+      video: false,
+    });
+
+    this.recorder = new MediaRecorder(this.stream);
+    // this.recorder.addEventListener('dataavailable', (event) => {
+    //   // console.log('Recorded audio:', event.data.size, 'bytes', event.data.type);
+    //   if(event.data.size === 0) return;
+
+    //   const previousUrl = this.playbackUrl();
+    //   const newUrl = URL.createObjectURL(event.data);
+
+    //   this.playbackUrl.set(newUrl);
+
+    //   if(previousUrl){
+    //     URL.revokeObjectURL(previousUrl);
+    //   }
+    // });
+    // this. recorder.start();
+
+    try{
+      const context = new AudioContext({sampleRate: 16000});
+      this.audioContext = context;
+
+      await context.resume();
+      await context.audioWorklet.addModule('/pcm-capture.worklet.js');
+
+      console.log('PCM worklet load at', context.sampleRate, 'Hz');
+
+      const source = context.createMediaStreamSource(this.stream); //brings your existing microphone stream into the 16 kHz audio context.
+      const capture = new AudioWorkletNode(context, 'pcm-capture', {
+        numberOfInputs: 1,
+        numberOfOutputs: 0,
+      }); //creates an instance of the processor you registered as 'pcm-capture'.
+
+      // capture.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
+      // console.log('First PCM block:', event.data.byteLength, 'bytes');
+      // capture.port.onmessage = null;
+      // };
+      // const pcmSocket = new WebSocket('ws://127.0.0.1:8000/ws/practice');
+      // const pcmSocket = new WebSocket('ws://127.0.0.1:8000/ws/voice');
+      const voiceUrl = new URL('ws://127.0.0.1:8000/ws/voice');
+      voiceUrl.searchParams.set('mode', mode);
+      const pcmSocket = new WebSocket(voiceUrl);
+      pcmSocket.binaryType = 'arraybuffer';
+      let replyBytesReceived = 0;
+      let bytesSent = 0;
+
+      let finishFlush: (() => void) | undefined;
+
+      this.flushPcm = () => {
+      source.disconnect();
+
+      return new Promise<void>((resolve) => {
+      const timeout = window.setTimeout(() => {
+      console.warn('PCM flush timed out; the last partial packet may be missing.');
+      resolve();
+      }, 1000);
+
+      finishFlush = () => {
+      window.clearTimeout(timeout);
+      resolve();
+      };
+
+      capture.port.postMessage('flush');
+      });
+      };
+
+      capture.port.onmessage = (event: MessageEvent<ArrayBuffer | string>) => {
+      if (event.data === 'flushed') {
+      console.log('PCM flush acknowledged. Final partial packet:', bytesSent % 1280, 'bytes');
+      finishFlush?.();
+      return;
+      }
+
+      if (!(event.data instanceof ArrayBuffer)) return;
+      if (pcmSocket.readyState !== WebSocket.OPEN) return;
+
+      pcmSocket.send(event.data);
+      bytesSent += event.data.byteLength;
+      };
+
+      pcmSocket.addEventListener('open', () => {
+      if (context.state === 'closed') {
+      pcmSocket.close();
+      return;
+    }
+
+      source.connect(capture);
+      console.log('PCM streaming started');
+    });
+
+      pcmSocket.addEventListener('message', (event: MessageEvent) => {
+        if (event.data instanceof ArrayBuffer) {
+          // if (replyBytesReceived === 0) {
+          //   console.log('First Gemini audio chunk reached Angular');
+          // }
+
+          // replyBytesReceived += event.data.byteLength;
+          // return;
+          const bytes = event.data;
+          replyBytesReceived += bytes.byteLength;
+
+          if(context.state !== 'running' || bytes.byteLength === 0) return;
+
+          const pcm = new DataView(bytes);
+          const sampleCount = Math.floor(bytes.byteLength / 2);
+          if(sampleCount === 0) return;
+
+          const audioBuffer = context.createBuffer(1, sampleCount, 24000);
+          const channel = audioBuffer.getChannelData(0);
+
+          for (let i = 0; i< sampleCount; i++){
+            channel[i] = pcm.getInt16(i * 2, true) / 32768;
+          }
+
+          const player = context.createBufferSource();
+          player.buffer = audioBuffer;
+          player.connect(context.destination);
+          activePlayers.add(player);
+          player.onended = () => {
+            activePlayers.delete(player);
+            player.disconnect();
+          }
+
+          const startAt = Math.max(context.currentTime + 0.03, nextPlaybackTime);
+          player.start(startAt);
+          nextPlaybackTime = startAt + audioBuffer.duration;
+          return;
+        }
+
+        const summary = JSON.parse(event.data);
+        console.log('Voice control event:', summary.type);
+        if (summary.type === 'playback-interrupted') {
+          // console.log('Players at interruption:', activePlayers.size);
+          for(const player of activePlayers) {
+            player.stop();
+          }
+
+          nextPlaybackTime = context.currentTime;
+          console.log('Gemini playback interrupted');
+          return;
+        }
+        if (summary.type === 'recording-complete') {
+          console.log('PCM bytes sent:', bytesSent);
+          console.log('PCM bytes received by Python:', summary.total_bytes);
+          console.log('Gemini reply bytes received by Angular:', replyBytesReceived);
+        }
+      });
+
+      pcmSocket.addEventListener('error', () => {
+      console.error('PCM connection failed. Check that FastAPI is running.');
+    });
+
+      context.addEventListener('statechange', () => {
+      if (context.state !== 'closed') return;
+
+      capture.port.onmessage = null;
+
+      if (pcmSocket.readyState === WebSocket.OPEN) {
+      pcmSocket.send('recording-ended');
+      }
+    });
+    } catch(error)
+    {
+      this.stop();
+      throw error;
+    }
+
+    const recorder = this.recorder;
+    // to find how brower encoded audio till before the blob part of code
+    const audioTrack = this.stream.getAudioTracks()[0];
+
+    console.log('Microphone and recorder settings:', {
+      recordingFormat: recorder.mimeType, //describes the bytes that MediaRecorder sends to Python.
+      microphoneSampleRateHz: audioTrack?.getSettings().sampleRate,//describes the input track
+      microphoneChannels: audioTrack?.getSettings().channelCount, //tells us whether the input track reports one channel (mono) or two (stereo).
+    });
+
+    const chunks: Blob[] =[];
+    const socket = new WebSocket('ws://127.0.0.1:8000/ws/practice');
+    let nextChunkToSend = 0;
+    let recordingEnded = false;
+
+    const sendAvailableChunks = (): void => {
+      if(socket.readyState !== WebSocket.OPEN)return;
+
+      while (nextChunkToSend < chunks.length) {
+        socket.send(chunks[nextChunkToSend]);
+        nextChunkToSend++
+      }
+
+      if(recordingEnded) {
+        socket.send('recording-ended');
+      }
+    };
+
+    socket.addEventListener('open', sendAvailableChunks);
+
+    socket.addEventListener('message', (event) => {
+      console.log('Live bakend reply:', event.data);
+    });
+
+    socket.addEventListener('error', ()=> {
+      console.error('Live audio connection failed. Local recording can still continue.');
+    });
+
+    recorder.addEventListener('dataavailable', (event) => {
+
+      if(event.data.size === 0)return;
+
+      if(chunks.length === 0){
+        console.log('Audio format after recording started:',{
+          chunkType: event.data.type,
+          recorderType: recorder.mimeType,
+        });
+      }
+      
+      chunks.push(event.data);
+      sendAvailableChunks();
+      console.log(`Chunk ${chunks.length}: ${event.data.size} bytes`);
+    });
+
+    recorder.addEventListener('stop', () => {
+      recordingEnded = true;
+      sendAvailableChunks();// The recorder delivers its final dataavailable event before the stop event.
+      if(chunks.length === 0) return;
+
+      const recording = new Blob(chunks, {type: recorder.mimeType});
+      const previousUrl = this.playbackUrl();
+
+      this.playbackUrl.set(URL.createObjectURL(recording));
+
+      if(previousUrl){
+        URL.revokeObjectURL(previousUrl);
+      }
+
+      console.log(`Complete recording: ${recording.size} bytes`);
+    });
+
+    recorder.start(250);
+  }
+
+  // mute unmute
+  toggleMute(): void{
+    const track = this.stream?.getAudioTracks()[0];
+    if(!track || track.readyState !== 'live') return;
+
+    track.enabled = !track.enabled;
+    this.isMuted.set(!track.enabled);
+  }
+
+  stop(): void{
+    if(this.recorder?.state === 'recording'){
+      this.recorder.stop();
+    }
+    
+    this.recorder = null;
+    this.stream?.getTracks().forEach(track => track.stop());
+    this.stream = null;
+    this.isMuted.set(false);
+
+    const context = this.audioContext;
+    const flush = this.flushPcm;
+
+    this.audioContext = null;
+    this.flushPcm = null;
+
+    if (context && context.state !== 'closed') {
+      const finished = flush ? flush() : Promise.resolve();
+
+    void finished
+    .then(() => context.close())
+    .catch(error => console.error('Could not finish PCM capture:', error));
+
+    }
+  }
+  
+}

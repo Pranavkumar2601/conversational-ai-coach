@@ -1,0 +1,52 @@
+
+<label for="coach-mode">Conversation mode</label>
+
+<select
+  id="coach-mode"
+  #modePicker
+  [disabled]="micStatus() === 'requesting' || micStatus() === 'listening'"
+  (change)="selectedMode.set(modePicker.value)"
+>
+  @for (mode of coachModes(); track mode.id) {
+    <option [value]="mode.id" [selected]="mode.id === selectedMode()">
+      {{ mode.label }}
+    </option>
+  }
+</select>
+
+@if (modeLoadError()) {
+  <p role="alert">{{ modeLoadError() }}</p>
+}
+
+<p aria-live="polite">MicroPhone: {{micStatus() }}</p>
+
+<button type="button" (click)="startMicrophone()" 
+[disabled]="micStatus() !== 'idle' || !selectedMode()">
+  Start Microphone
+</button>
+
+<button
+ type="button" (click)="stopMicrophone()"
+ [disabled]="micStatus() !== 'listening'">
+ Stop Microphone
+</button>
+
+<button type="button" (click)="toggleMute()"
+  [disabled]="micStatus() !== 'listening'">
+  {{isMuted() ? 'Unmute microphone' : 'Mute microphone'}}  
+</button>
+
+
+@if (playbackUrl(); as url){
+  <p>Your recordings</p>
+  <audio [src]="url" controls></audio>
+  <button type="button"
+  (click)="sendRecording()">
+  Send recording to download
+</button>
+
+}
+
+<button type="button" (click)="testConnection()">
+  Test backend connection
+</button>

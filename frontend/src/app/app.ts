@@ -1,0 +1,117 @@
+import { Component, signal } from '@angular/core';
+// import { RouterOutlet } from '@angular/router';
+import { inject } from '@angular/core';
+import { Microphone } from './audio/microphone';
+
+@Component({
+  selector: 'app-root',
+  // imports: [RouterOutlet],
+  templateUrl: './app.html',
+  styleUrl: './app.scss'
+})
+export class App {
+  // protected readonly title = signal('frontend');
+  private readonly microphone = inject(Microphone);
+  readonly playbackUrl= this.microphone.playbackUrl;
+  readonly isMuted = this.microphone.isMuted; toggleMute():void{this.microphone.toggleMute();}
+  
+  readonly micStatus = signal<'idle' | 'requesting' | 'listening'>('idle');
+
+    // mode selection
+  readonly coachModes = signal <{id: string; label: string}[]>([]);
+  readonly selectedMode = signal(' ');
+  readonly modeLoadError = signal(' ');
+
+ 
+
+  async ngOnInit(): Promise<void> {
+    try {
+      const response = await fetch('http://127.0.0.1:8000/coach-modes');
+      if (!response.ok) throw new Error("Could not load modes");
+
+        const modes: {id: string; label:string }[] = await response.json();
+        this.coachModes.set(modes);
+        this.selectedMode.set(modes[0]?.id ?? '');
+    }catch {
+      this.modeLoadError.set('Could not load coach modes. Check backend and refresh.');
+    }
+  }
+
+
+  // websocket signalling
+  async startMicrophone(): Promise<void>{
+    if(this.micStatus() !== 'idle') return;
+
+    this.micStatus.set('requesting');
+
+    try{
+      await this.microphone.start(this.selectedMode());
+      this.micStatus.set('listening');
+    }catch(error){
+      this.micStatus.set('idle');
+      console.error('Could not start the microphone:' , error);
+    }
+  }
+
+
+  stopMicrophone(): void {
+    this.microphone.stop();
+    this.micStatus.set('idle');
+  }
+
+  //Backend Connection
+
+  testConnection(): void{
+    
+    const socket = new WebSocket('ws://127.0.0.1:8000/ws/practice');
+
+    socket.addEventListener('open', () => {
+      socket.send("hello from angular");
+
+    });
+
+    socket.addEventListener('message', (event)=> {
+      console.log('Bakend reply:', event.data);
+      socket.close();
+    });
+
+    socket.addEventListener('error',() => {
+      console.error('Websocket connection failed. Check that backend is running.');
+    });
+  }
+
+  
+  async sendRecording(): Promise<void> {
+    const url = this.playbackUrl();
+    if (!url) return;
+
+    try{
+      const response = await fetch(url);
+      const recording = await response.blob();
+
+      const socket = new WebSocket('ws://127.0.0.1:8000/ws/practice');
+
+      socket.addEventListener('open', () => {
+        console.log('Angular sending:', recording.size, 'bytes');
+        socket.send(recording)
+      });
+
+      socket.addEventListener('message', (event) => {
+        console.log('Backend reply:', event.data);
+        socket.close();
+      });
+
+      socket.addEventListener('error', () => {
+        console.error('Could not send the recording. Check the server is running');
+
+      });
+
+    }catch(error){
+      console.error('Could not read the recording:', error);
+    }
+    
+  }
+
+
+
+}
