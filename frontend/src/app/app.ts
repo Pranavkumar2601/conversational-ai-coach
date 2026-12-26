@@ -2,6 +2,16 @@ import { Component, signal } from '@angular/core';
 // import { RouterOutlet } from '@angular/router';
 import { inject } from '@angular/core';
 import { Microphone } from './audio/microphone';
+import { microphoneLevel } from './audio/microphone-level';
+
+// DB Backend
+interface PracticePhrase {
+  id: number;
+  original_phrase: string;
+  improved_phrase: string;
+  explanation: string;
+  created_at: string;
+}
 
 @Component({
   selector: 'app-root',
@@ -13,16 +23,71 @@ export class App {
   // protected readonly title = signal('frontend');
   private readonly microphone = inject(Microphone);
   readonly playbackUrl= this.microphone.playbackUrl;
-  readonly isMuted = this.microphone.isMuted; toggleMute():void{this.microphone.toggleMute();}
-  
+  readonly isMuted = this.microphone.isMuted; 
+  readonly coachSpeaking = this.microphone.coachSpeaking;
+  readonly usage = this.microphone.usage;
   readonly micStatus = signal<'idle' | 'requesting' | 'listening'>('idle');
 
     // mode selection
   readonly coachModes = signal <{id: string; label: string}[]>([]);
   readonly selectedMode = signal(' ');
   readonly modeLoadError = signal(' ');
+  readonly phrases = signal<PracticePhrase[]>([]);
+  readonly micLevel = microphoneLevel;
+  readonly historyStatus = signal<'idle' | 'loading' | 'loaded' | 'error'>("idle");
+  
 
- 
+  async loadHistory(): Promise<void> {
+  if (this.historyStatus() === 'loading') return;
+
+  this.historyStatus.set('loading');
+
+  try {
+    const response = await fetch('http://127.0.0.1:8000/practice/phrases');
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+    const phrases: PracticePhrase[] = await response.json();
+    this.phrases.set(phrases);
+    this.historyStatus.set('loaded');
+  } catch (error) {
+    console.error('Could not load practice history:', error);
+    this.historyStatus.set('error');
+  }
+} 
+
+readonly deletingPhraseId = signal<number | null>(null);
+readonly deleteError =signal("");
+
+async deletePhrase(id: number): Promise<void>  {
+  if (this.deletingPhraseId() !== null) return;
+
+  this.deletingPhraseId.set(id);
+  this.deleteError.set('');
+
+  try {
+    const response = await fetch(
+       `http://127.0.0.1:8000/practice/phrases/${id}`,
+       {method: 'DELETE'}
+    );
+
+    if (response.status !== 204 && response.status !== 404) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+
+    this.phrases.update(phrases => phrases.filter(phrase =>phrase.id !== id));
+  }catch (error) {
+    console.error('Could not delete phrase:' , error);
+    this.deleteError.set('Could not delete this phrase. Please try again.');
+
+  }finally{
+    this.deletingPhraseId.set(null);
+  }
+
+}
+
+
+
+  toggleMute():void{this.microphone.toggleMute();} //mute unmute
 
   async ngOnInit(): Promise<void> {
     try {
@@ -109,6 +174,8 @@ export class App {
     }catch(error){
       console.error('Could not read the recording:', error);
     }
+
+    
     
   }
 

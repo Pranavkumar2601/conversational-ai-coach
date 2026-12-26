@@ -1,52 +1,109 @@
+@let live = micStatus() === 'listening';
+@let starting = micStatus() === 'requesting';
+@let coach = live && coachSpeaking();
+@let level = live && !isMuted() ? micLevel() : 0;
+@let canStart = micStatus() === 'idle' && !!selectedMode();
 
-<label for="coach-mode">Conversation mode</label>
+<main class="studio" [class.coach]="coach" [class.muted]="live && isMuted() && !coach"
+  [style.--level]="level">
+  <header class="topbar">
+    <div class="identity" role="img" aria-label="Sakha: Practice, Speak, Grow">
+      <span class="brandmark" aria-hidden="true"><img #brandLogo src="images/logo.svg" (error)="brandLogo.src.endsWith('.svg') && (brandLogo.src = 'images/favicon.ico')" alt=""></span>
+      <span class="identity-name" aria-hidden="true">𝚂𝙰𝙺𝙷𝙰 |</span>
+      <span class="identity-words" aria-hidden="true">
+        <span>𝓟𝓻𝓪𝓬𝓽𝓲𝓬𝓮</span>
+        <span>𝓢𝓹𝓮𝓪𝓴</span>
+        <span>𝓖𝓻𝓸𝔀</span>
+        <span>𝓟𝓻𝓪𝓬𝓽𝓲𝓬𝓮 • 𝓢𝓹𝓮𝓪𝓴 • 𝓖𝓻𝓸𝔀</span>
+      </span>
+    </div>
+    <div class="tools">
+      <label class="mode"><span>Coach mode</span>
+        <select #modePicker [disabled]="starting || live" (change)="selectedMode.set(modePicker.value)">
+          @for (mode of coachModes(); track mode.id) {
+            <option [value]="mode.id" [selected]="mode.id === selectedMode()">{{ mode.label }}</option>
+          }
+        </select>
+      </label>
+      <!-- <button class="tool-button" type="button" popovertarget="studio-tools"> -->
+        <!-- <span aria-hidden="true" class="sliders">☷</span> Tools -->
+      <!-- </button> -->
+    </div>
+  </header>
 
-<select
-  id="coach-mode"
-  #modePicker
-  [disabled]="micStatus() === 'requesting' || micStatus() === 'listening'"
-  (change)="selectedMode.set(modePicker.value)"
->
-  @for (mode of coachModes(); track mode.id) {
-    <option [value]="mode.id" [selected]="mode.id === selectedMode()">
-      {{ mode.label }}
-    </option>
-  }
-</select>
+  <section class="stage" aria-labelledby="voice-title">
+    <div class="voice-art">
+      <div class="orbit" aria-hidden="true"></div>
+      <img class="halo" src="voice-halo.webp" alt="">
+      <button type="button" class="mic" [disabled]="!live && !canStart"
+        [attr.aria-label]="live ? (isMuted() ? 'Unmute microphone' : 'Mute microphone') : 'Start conversation'"
+        (click)="live ? toggleMute() : startMicrophone()">
+        <span class="mic-icon" aria-hidden="true"><i></i></span>
+        @if (live && isMuted()) { <span class="slash" aria-hidden="true"></span> }
+      </button>
+    </div>
+    <div class="stage-copy">
+      <p class="eyebrow"><i [class.on]="live"></i> {{ live ? 'Session live' : starting ? 'Connecting' : 'Voice studio' }}</p>
+      <h1 id="voice-title" aria-live="polite">{{ coach ? 'Coach speaking' : live ? (isMuted() ? 'Microphone muted' : 'Listening to you') : starting ? 'Opening microphone…' : canStart ? 'Ready to talk?' : micStatus() === 'idle' ? 'Choose a coach' : 'Microphone: ' + micStatus() }}</h1>
+      <p class="hint">{{ coach ? (isMuted() ? 'Unmute to join the conversation.' : 'Speak at any time to interrupt.') : live ? (isMuted() ? 'Tap the mic to speak again.' : 'Speak naturally. Pause to hear your coach.') : starting ? 'Allow microphone access if prompted.' : 'Choose your coach and start a voice session.' }}</p>
+    </div>
+    @if (modeLoadError()) { <p class="error" role="alert">{{ modeLoadError() }}</p> }
+    <div class="actions">
+      @if (live) {
+        <button type="button" class="secondary" (click)="toggleMute()">{{ isMuted() ? 'Unmute' : 'Mute' }}</button>
+        <button type="button" class="end" (click)="stopMicrophone()"><i aria-hidden="true"></i> End session</button>
+      } @else {
+        <button type="button" class="primary" (click)="startMicrophone()" [disabled]="!canStart">
+          {{ starting ? 'Connecting…' : 'Start conversation' }} <span aria-hidden="true">↗</span>
+        </button>
+      }
+    </div>
+  </section>
 
-@if (modeLoadError()) {
-  <p role="alert">{{ modeLoadError() }}</p>
-}
+  <footer class="meter" aria-label="Session token usage">
+    @let reading = usage();
+    @let input = reading?.inputTokens;
+    @let output = reading?.outputTokens;
+    <div class="total"><div class="caption">Session usage</div>
+      <strong>{{ reading ? reading.sessionTokens.toLocaleString() : '—' }}</strong> <small>tokens</small>
+    </div>
+    <div class="breakdown">
+      <div class="legend"><span><i></i> Latest input <b>{{ input?.toLocaleString() ?? '—' }}</b></span>
+        <span><i></i> Latest output <b>{{ output?.toLocaleString() ?? '—' }}</b></span></div>
+      <div class="track" aria-hidden="true">
+        @if (input != null && output != null && input + output > 0) {
+          <i [style.flex-grow]="input"></i><i [style.flex-grow]="output"></i>
+        }
+      </div>
+    </div>
+  </footer>
+</main>
 
-<p aria-live="polite">MicroPhone: {{micStatus() }}</p>
-
-<button type="button" (click)="startMicrophone()" 
-[disabled]="micStatus() !== 'idle' || !selectedMode()">
-  Start Microphone
-</button>
-
-<button
- type="button" (click)="stopMicrophone()"
- [disabled]="micStatus() !== 'listening'">
- Stop Microphone
-</button>
-
-<button type="button" (click)="toggleMute()"
-  [disabled]="micStatus() !== 'listening'">
-  {{isMuted() ? 'Unmute microphone' : 'Mute microphone'}}  
-</button>
-
-
-@if (playbackUrl(); as url){
-  <p>Your recordings</p>
-  <audio [src]="url" controls></audio>
-  <button type="button"
-  (click)="sendRecording()">
-  Send recording to download
-</button>
-
-}
-
-<button type="button" (click)="testConnection()">
-  Test backend connection
-</button>
+<!-- <aside popover id="studio-tools" aria-labelledby="tools-title">
+  <header><h2 id="tools-title">Session tools</h2>
+    <button type="button" popovertarget="studio-tools" popovertargetaction="hide" aria-label="Close tools">✕</button>
+  </header> -->
+  <!-- <section><h3>Practice history</h3>
+    <button type="button" (click)="loadHistory()" [disabled]="historyStatus() === 'loading'">
+      {{ historyStatus() === 'loading' ? 'Loading…' : 'Load practice history' }}
+    </button>
+    @if (deleteError()) { <p class="error" role="alert">{{ deleteError() }}</p> }
+    @if (historyStatus() === 'error') { <p class="error" role="alert">Could not load history. Check FastAPI and try again.</p> }
+    @if (historyStatus() === 'loaded') {
+      @for (phrase of phrases(); track phrase.id) {
+        <article><p><b>You said</b> {{ phrase.original_phrase }}</p>
+          <p><b>Try saying</b> {{ phrase.improved_phrase }}</p><p>{{ phrase.explanation }}</p>
+          <button type="button" [disabled]="deletingPhraseId() !== null" (click)="deletePhrase(phrase.id)">
+            {{ deletingPhraseId() === phrase.id ? 'Deleting…' : 'Delete phrase' }}
+          </button>
+        </article>
+      } @empty { <p>No saved phrases yet.</p> }
+    }
+  </section> -->
+  <!-- @if (playbackUrl(); as url) { -->
+    <!-- <section><h3>Your recording</h3><audio [src]="url" controls></audio>
+      <button type="button" (click)="sendRecording()">Send recording to backend</button>
+    </section> -->
+  <!-- } -->
+  <!-- <section><h3>Connection</h3><button type="button" (click)="testConnection()">Test backend connection</button></section>   -->
+<!-- </aside> -->

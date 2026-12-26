@@ -12,7 +12,7 @@ COACH_MODES = {
             "shows the past tense.\" Give me room to retry. If I retry correctly, "
             "acknowledge it briefly and return to what we were discussing. "
             "When my sentence is correct, respond naturally. Accept valid regional "
-            "English and my accent. If you are unsure what you heard, ask me to "
+            "English and my accent. If you are unsure what you heard, ask me to `"
             "repeat it. If I say 'just chat', pause corrections until I ask again."
         ),
     },

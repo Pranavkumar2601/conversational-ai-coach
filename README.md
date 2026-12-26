@@ -1,4 +1,4 @@
-# Conversational AI Coach
+# Conversational AI Coach - SAKHA | Practice, Speak, Grow
 
 A voice-first practice app built with Angular, FastAPI, and Gemini Live. Choose a coach, start the microphone, and have a spoken conversation. The English partner helps you practise a phrase and return to your story. The topic mentor explains a subject and adapts when you ask a follow-up.
 
@@ -6,10 +6,10 @@ A voice-first practice app built with Angular, FastAPI, and Gemini Live. Choose 
 
 ## Try a conversation
 
-| Mode | What to say | What to listen for |
-| --- | --- | --- |
-| English practice partner | “Yesterday I didn’t went to the office.” | The coach should identify “didn’t went,” model “didn’t go,” let you retry, and return to the conversation. Say “just chat” to pause corrections. |
-| Topic mentor | “Explain a WebSocket using this voice app.” Then ask, “What stays open?” | The mentor should explain one idea at a time and respond to the specific part you found confusing. |
+| Mode                     | What to say                                                              | What to listen for                                                                                                                               |
+| ------------------------ | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| English practice partner | “Yesterday I didn’t went to the office.”                                 | The coach should identify “didn’t went,” model “didn’t go,” let you retry, and return to the conversation. Say “just chat” to pause corrections. |
+| Topic mentor             | “Explain a WebSocket using this voice app.” Then ask, “What stays open?” | The mentor should explain one idea at a time and respond to the specific part you found confusing.                                               |
 
 Select a mode before starting. **Mute** silences your microphone while the call continues. **Stop** ends the session and makes your local microphone recording available for replay. To switch coaches, stop and start a new session. For a spoken recap, say “wrap up” in English practice mode and let the coach finish before pressing Stop.
 
@@ -70,23 +70,23 @@ Open [localhost:4200](http://localhost:4200), choose a mode, click **Start micro
 
 ### Backend endpoints
 
-| Endpoint | Purpose |
-| --- | --- |
-| `GET /health` | Check that FastAPI is reachable. |
-| `GET /coach-modes` | Return mode IDs and labels for the Angular selector. |
+| Endpoint                            | Purpose                                                                                           |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `GET /health`                       | Check that FastAPI is reachable.                                                                  |
+| `GET /coach-modes`                  | Return mode IDs and labels for the Angular selector.                                              |
 | `WS /ws/voice?mode=english-partner` | Stream PCM to Gemini and receive reply audio and control events. Use `topic-mentor` for tutoring. |
-| `WS /ws/practice` | Development endpoint for text echo and recording byte counts. |
+| `WS /ws/practice`                   | Development endpoint for text echo and recording byte counts.                                     |
 
 ## Where to make changes
 
-| File | Responsibility |
-| --- | --- |
-| `backend/coach_modes.py` | Coaching instructions and display labels. Add an entry to `COACH_MODES` with a unique ID, label, and instruction; restart the backend and refresh Angular to see the new mode. |
-| `backend/main.py` | HTTP routes, WebSockets, Gemini session configuration, turn timing, and interruption forwarding. |
-| `backend/check_gemini_live.py` | Standalone model connection check. |
-| `frontend/public/pcm-capture.worklet.js` | PCM conversion, packet batching, and final flush. |
-| `frontend/src/app/audio/microphone.ts` | Microphone lifecycle, WebSockets, recording, reply playback, and mute. |
-| `frontend/src/app/app.ts` and `app.html` | Mode selection, controls, and session status. |
+| File                                     | Responsibility                                                                                                                                                                 |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `backend/coach_modes.py`                 | Coaching instructions and display labels. Add an entry to `COACH_MODES` with a unique ID, label, and instruction; restart the backend and refresh Angular to see the new mode. |
+| `backend/main.py`                        | HTTP routes, WebSockets, Gemini session configuration, turn timing, and interruption forwarding.                                                                               |
+| `backend/check_gemini_live.py`           | Standalone model connection check.                                                                                                                                             |
+| `frontend/public/pcm-capture.worklet.js` | PCM conversion, packet batching, and final flush.                                                                                                                              |
+| `frontend/src/app/audio/microphone.ts`   | Microphone lifecycle, WebSockets, recording, reply playback, and mute.                                                                                                         |
+| `frontend/src/app/app.ts` and `app.html` | Mode selection, controls, and session status.                                                                                                                                  |
 
 ## Quick verification
 
@@ -96,13 +96,13 @@ Open [localhost:4200](http://localhost:4200), choose a mode, click **Start micro
 
 ## Troubleshooting
 
-| Symptom | First check |
-| --- | --- |
-| Mode selector is empty | Open `/coach-modes` on port 8000. Verify FastAPI is running and the Angular origin is allowed by its CORS configuration. |
-| Worklet returns 404 | Open `http://localhost:4200/pcm-capture.worklet.js`. It should display the JavaScript file from `frontend/public/`. |
-| WebSocket returns 403 during setup | Compare the requested URL and mode ID with the route and mode registry. Check spelling, port, and trailing slashes. |
-| Model setup reports an unexpected model name | Check the exact `GEMINI_LIVE_MODEL` value and rerun the standalone connection check from `backend/` with `--env-file .env`. |
-| Connected but no spoken reply | Leave the mic on after speaking. Check whether FastAPI received PCM, whether Angular received Gemini reply bytes, and whether the correct audio output is selected. |
+| Symptom                                      | First check                                                                                                                                                         |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Mode selector is empty                       | Open `/coach-modes` on port 8000. Verify FastAPI is running and the Angular origin is allowed by its CORS configuration.                                            |
+| Worklet returns 404                          | Open `http://localhost:4200/pcm-capture.worklet.js`. It should display the JavaScript file from `frontend/public/`.                                                 |
+| WebSocket returns 403 during setup           | Compare the requested URL and mode ID with the route and mode registry. Check spelling, port, and trailing slashes.                                                 |
+| Model setup reports an unexpected model name | Check the exact `GEMINI_LIVE_MODEL` value and rerun the standalone connection check from `backend/` with `--env-file .env`.                                         |
+| Connected but no spoken reply                | Leave the mic on after speaking. Check whether FastAPI received PCM, whether Angular received Gemini reply bytes, and whether the correct audio output is selected. |
 
 ## Roadmap
 

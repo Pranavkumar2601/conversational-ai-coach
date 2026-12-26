@@ -1,17 +1,34 @@
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from google import genai
 from google.genai import types
 from coach_modes import COACH_MODES
 
+# DB
+from contextlib import asynccontextmanager
+from pydantic import BaseModel, ConfigDict, Field
+from practice_history import initialize_database, save_phrase, list_phrases,delete_phrase
+
 import os
 import asyncio
+from dotenv import load_dotenv
+from  pathlib  import Path
 
-app = FastAPI(title= "Talk To Me")
+# app = FastAPI(title= "Sakha-bakend")
+@asynccontextmanager
+async def lifespan(app:FastAPI):
+    initialize_database()
+    yield
+
+load_dotenv(Path(__file__).with_name(".env"))
+
+app = FastAPI(title= "Sakha | Practice, Speak, Grow - backend", lifespan=lifespan)
+
+# CORS
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:4200", "http://127.0.0.1:4200"],
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST", "DELETE"],
 )
 
 
@@ -19,6 +36,41 @@ app.add_middleware(
 @app.get("/health")
 def health_check() -> dict[str, str]:
     return {"status": "ok"}
+
+class PhraseCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    original_phrase: str = Field(min_length=1)
+    improved_phrase: str = Field(min_length=1)
+    explanation: str = Field(min_length=1)
+
+
+# db
+@app.post("/practice/phrases", status_code =201)
+def create_phrase(phrase: PhraseCreate) -> dict[str, int]:
+    phrase_id = save_phrase(
+        original_phrase=phrase.original_phrase,
+        improved_phrase=phrase.improved_phrase,
+        explanation=phrase.explanation,
+
+    )
+    return{"id":phrase_id}
+
+@app.get("/practice/phrases")
+def get_practice_phrases() -> list[dict]:
+    return list_phrases()
+
+@app.delete(
+    "/practice/phrases/{phrase_id}",
+    status_code=204,
+    response_class=Response,
+    response_model=None,
+)
+def delete_practice_phrase(phrase_id: int) -> Response:
+    if not delete_phrase(phrase_id):
+        raise HTTPException(status_code=404, detail="Practice phrase not found")
+
+    return Response(status_code=204)
 
 #Coach-modes
 @app.get("/coach-modes")
@@ -59,12 +111,27 @@ async def pratice_socket(websocket: WebSocket) -> None:
             await websocket.send_text(f"Python received: {event['text']}")
 
 
-# log the gemini reply to backend
+# log the gemini reply to backend with coken usage
 async def receive_gemini_audio(session, websocket: WebSocket) -> None:
+    completed_tokens = 0
+
     while True:
         reply_bytes = 0
+        latest_turn_total = 0
 
         async for response in session.receive():
+            usage = response.usage_metadata
+            if usage is not None:
+                if usage.total_token_count is not None:
+                    latest_turn_total = usage.total_token_count
+
+                await websocket.send_json({
+                    "type": "usage-update",
+                    "input_tokens": usage.prompt_token_count,
+                    "output_tokens": usage.response_token_count,
+                    "session_tokens": completed_tokens + latest_turn_total,
+                })
+
             content = response.server_content
             if content and content.interrupted:
                 print("Gemini detected an interruption", flush=True)
@@ -75,7 +142,10 @@ async def receive_gemini_audio(session, websocket: WebSocket) -> None:
                 await websocket.send_bytes(audio)
                 reply_bytes += len(audio)
 
+        completed_tokens += latest_turn_total
+
         if reply_bytes:
+
             print(f"Gemini reply sent to Angular: {reply_bytes} bytes")
             
 
