@@ -1,6 +1,7 @@
 import { signal,Injectable } from '@angular/core';
 import { sample, single } from 'rxjs';
 import { webSocket } from 'rxjs/webSocket';
+import { stopMicLevel, watchMicLevel } from './microphone-level';
 
 @Injectable({
   providedIn: 'root',
@@ -17,7 +18,13 @@ export class Microphone {
   private flushPcm: (() => Promise<void>) | null = null;
 
   readonly playbackUrl = signal<string | null>(null);
+  
   readonly isMuted = signal(false);
+  
+  readonly coachSpeaking = signal(false);
+
+  readonly usage = signal<{inputTokens: number | null; outputTokens: number | null; sessionTokens: number;} | null>(null);
+
 
   async start(mode: string): Promise<void> {
     let nextPlaybackTime =0;
@@ -26,6 +33,8 @@ export class Microphone {
     
 
     if(this.stream) return;
+
+    this.usage.set(null); //resets meter
 
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio : true,
@@ -57,7 +66,8 @@ export class Microphone {
 
       console.log('PCM worklet load at', context.sampleRate, 'Hz');
 
-      const source = context.createMediaStreamSource(this.stream); //brings your existing microphone stream into the 16 kHz audio context.
+      // const source = context.createMediaStreamSource(this.stream);
+      const source = watchMicLevel(context.createMediaStreamSource(this.stream)); //brings your existing microphone stream into the 16 kHz audio context.
       const capture = new AudioWorkletNode(context, 'pcm-capture', {
         numberOfInputs: 1,
         numberOfOutputs: 0,
@@ -79,6 +89,7 @@ export class Microphone {
       let finishFlush: (() => void) | undefined;
 
       this.flushPcm = () => {
+      stopMicLevel();
       source.disconnect();
 
       return new Promise<void>((resolve) => {
@@ -148,10 +159,13 @@ export class Microphone {
           player.buffer = audioBuffer;
           player.connect(context.destination);
           activePlayers.add(player);
+          this.coachSpeaking.set(true);
           player.onended = () => {
             activePlayers.delete(player);
             player.disconnect();
-          }
+
+            if(activePlayers.size === 0 && this.audioContext === context) { this.coachSpeaking.set(false);}
+          };
 
           const startAt = Math.max(context.currentTime + 0.03, nextPlaybackTime);
           player.start(startAt);
@@ -160,6 +174,16 @@ export class Microphone {
         }
 
         const summary = JSON.parse(event.data);
+
+        if (summary.type === 'usage-update') {
+          this.usage.set({
+            inputTokens: summary.input_tokens,
+            outputTokens: summary.output_tokens,
+            sessionTokens:  summary.session_tokens,
+
+          });
+          return;
+        }
         console.log('Voice control event:', summary.type);
         if (summary.type === 'playback-interrupted') {
           // console.log('Players at interruption:', activePlayers.size);
@@ -168,6 +192,7 @@ export class Microphone {
           }
 
           nextPlaybackTime = context.currentTime;
+          this.coachSpeaking.set(false);
           console.log('Gemini playback interrupted');
           return;
         }
@@ -289,6 +314,7 @@ export class Microphone {
     this.stream?.getTracks().forEach(track => track.stop());
     this.stream = null;
     this.isMuted.set(false);
+    this.coachSpeaking.set(false);
 
     const context = this.audioContext;
     const flush = this.flushPcm;
