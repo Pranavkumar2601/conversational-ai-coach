@@ -5,9 +5,10 @@ from google.genai import types
 from coach_modes import COACH_MODES
 
 # DB
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pydantic import BaseModel, ConfigDict, Field
 from practice_history import initialize_database, save_phrase, list_phrases,delete_phrase
+from provider_keys import resolve_api_key
 
 import os
 import asyncio
@@ -160,24 +161,43 @@ async def voice_socket(websocket: WebSocket) -> None:
         return
     
     await websocket.accept()
+    try:
+        setup =  await asyncio.wait_for(websocket.receive_json(), timeout=10)
+
+        if not isinstance(setup, dict) or setup.get('type') != "voice-setup":
+            raise ValueError("Invalid setup message")
+
+        ui_key = setup.get("apiKey", "")
+        if not isinstance(ui_key, str) or len(ui_key) > 4096:
+            raise ValueError("Invalid key field")
+
+        api_key =  resolve_api_key("gemini", ui_key)
+
+    except WebSocketDisconnect:
+        return
+    except(ValueError,KeyError,TimeoutError):
+        await websocket.close(code=1008, reason="Voice setup failed.")
+        return
+    
     total_bytes = 0
 
     async with genai.Client(
-        api_key=os.environ["GEMINI_API_KEY"],
+        api_key= api_key,
         http_options={"api_version": "v1beta"},
     ).aio as client:
         async with client.live.connect(
             model=os.environ["GEMINI_LIVE_MODEL"],
-            config={
-                "response_modalities": ["AUDIO"],
-                "system_instruction": mode["instruction"],
-                "realtime_input_config": {
-                    "automatic_activity_detection": {
-                        "silence_duration_ms": 800,
-                    },
-                },
-            },
+            config=types.LiveConnectConfig(
+                response_modalities=[types.Modality.AUDIO],
+                system_instruction=mode["instruction"],
+                realtime_input_config=types.RealtimeInputConfig(
+                    automatic_activity_detection=types.AutomaticActivityDetection(
+                        silence_duration_ms=800,
+                    ),
+                ),
+            ),
         ) as session, asyncio.TaskGroup() as tasks:
+            await websocket.send_json({"type": "voice-ready"})
             receiver = tasks.create_task(receive_gemini_audio(session,websocket))
             print("Gemini Live connected to practice session")
 
@@ -201,10 +221,14 @@ async def voice_socket(websocket: WebSocket) -> None:
 
                 if event.get("text") == "recording-ended":
                     await session.send_realtime_input(audio_stream_end=True)
+
+                    receiver.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await receiver
+
                     await websocket.send_json({
                         "type": "recording-complete",
                         "total_bytes": total_bytes,
                     })
                     await websocket.close()
-                    receiver.cancel()
                     return

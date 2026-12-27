@@ -13,6 +13,11 @@ interface PracticePhrase {
   created_at: string;
 }
 
+// api keys setup
+
+type ProviderId = 'gemini' | 'openai' | 'claude' | 'nvidia';
+
+
 @Component({
   selector: 'app-root',
   // imports: [RouterOutlet],
@@ -36,6 +41,47 @@ export class App {
   readonly micLevel = microphoneLevel;
   readonly historyStatus = signal<'idle' | 'loading' | 'loaded' | 'error'>("idle");
   
+
+  readonly providers: {id: ProviderId; label: string} [] =[
+    {id: 'gemini', label: "Gemini"},
+    {id: 'openai', label: "OpenAi"},
+    { id: 'claude', label: 'Claude (Anthropic)' },
+    { id: 'nvidia', label: 'NVIDIA' },
+  ];
+
+  readonly providerKeys = signal<Partial<Record<ProviderId, string>>>({});
+  readonly editingProvider = signal<ProviderId | null>(null);
+  readonly draftKey = signal(' ');
+
+  editKey(provider: ProviderId, input: HTMLInputElement): void {
+  this.draftKey.set('');
+  this.editingProvider.set(provider);
+
+  // Wait until Angular reveals the input before moving keyboard focus.
+  requestAnimationFrame(() => input.focus());
+  }
+
+  confirmKey(provider: ProviderId): void {
+    const key = this.draftKey().trim();
+    if (!key || this.editingProvider() !== provider) return;
+
+    this.providerKeys.update(keys => ({ ...keys, [provider]: key }));
+    this.cancelKeyEdit();
+  }
+
+  cancelKeyEdit(): void {
+    this.draftKey.set('');
+    this.editingProvider.set(null);
+  }
+
+  removeKey(provider: ProviderId): void {
+    this.providerKeys.update(keys => {
+      const updated = { ...keys };
+      delete updated[provider];
+      return updated;
+    });
+    this.cancelKeyEdit();
+  }
 
   async loadHistory(): Promise<void> {
   if (this.historyStatus() === 'loading') return;
@@ -110,7 +156,8 @@ async deletePhrase(id: number): Promise<void>  {
     this.micStatus.set('requesting');
 
     try{
-      await this.microphone.start(this.selectedMode());
+      const geminiKey = this.providerKeys().gemini ?? '';
+      await this.microphone.start(this.selectedMode(),geminiKey);
       this.micStatus.set('listening');
     }catch(error){
       this.micStatus.set('idle');
