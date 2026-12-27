@@ -2,6 +2,7 @@ import { signal,Injectable } from '@angular/core';
 import { sample, single } from 'rxjs';
 import { webSocket } from 'rxjs/webSocket';
 import { stopMicLevel, watchMicLevel } from './microphone-level';
+import { backendSocketUrl } from '../backend-url';
 
 @Injectable({
   providedIn: 'root',
@@ -26,7 +27,7 @@ export class Microphone {
   readonly usage = signal<{inputTokens: number | null; outputTokens: number | null; sessionTokens: number;} | null>(null);
 
 
-  async start(mode: string): Promise<void> {
+  async start(mode: string, geminiKey = ''): Promise<void> {
     let nextPlaybackTime =0;
 
     const activePlayers = new Set<AudioBufferSourceNode>();
@@ -79,7 +80,7 @@ export class Microphone {
       // };
       // const pcmSocket = new WebSocket('ws://127.0.0.1:8000/ws/practice');
       // const pcmSocket = new WebSocket('ws://127.0.0.1:8000/ws/voice');
-      const voiceUrl = new URL('ws://127.0.0.1:8000/ws/voice');
+      const voiceUrl = backendSocketUrl('/ws/voice');
       voiceUrl.searchParams.set('mode', mode);
       const pcmSocket = new WebSocket(voiceUrl);
       pcmSocket.binaryType = 'arraybuffer';
@@ -121,15 +122,63 @@ export class Microphone {
       bytesSent += event.data.byteLength;
       };
 
-      pcmSocket.addEventListener('open', () => {
-      if (context.state === 'closed') {
-      pcmSocket.close();
-      return;
-    }
+    //   pcmSocket.addEventListener('open', () => {
+    //   if (context.state === 'closed') {
+    //   pcmSocket.close();
+    //   return;
+    // }
+
+    //   source.connect(capture);
+    //   console.log('PCM streaming started');
+    // });
+      await new Promise<void>((resolve, reject) => {
+        const cleanup = () => {
+          window.clearTimeout(timer);
+          pcmSocket.removeEventListener('message', onReady);
+          pcmSocket.removeEventListener('error', onFailure);
+          pcmSocket.removeEventListener('close', onFailure);
+        };
+
+        const onFailure = () => {
+          cleanup();
+          pcmSocket.close();
+          reject(new Error('Voice setup failed. Check the Gemini key and model.'));
+        };
+
+        const onReady = (event: MessageEvent) => {
+          try {
+            if (
+              typeof event.data !== 'string' ||
+              JSON.parse(event.data).type !== 'voice-ready'
+            ) {
+              onFailure();
+              return;
+            }
+          } catch {
+            onFailure();
+            return;
+          }
+
+          cleanup();
+          resolve();
+        };
+
+        const timer = window.setTimeout(onFailure, 20_000);
+
+        pcmSocket.addEventListener('message', onReady);
+        pcmSocket.addEventListener('error', onFailure);
+        pcmSocket.addEventListener('close', onFailure);
+
+        pcmSocket.addEventListener('open', () => {
+          pcmSocket.send(JSON.stringify({
+            type: 'voice-setup',
+            apiKey: geminiKey,
+          }));
+        }, { once: true });
+      });
 
       source.connect(capture);
-      console.log('PCM streaming started');
-    });
+
 
       pcmSocket.addEventListener('message', (event: MessageEvent) => {
         if (event.data instanceof ArrayBuffer) {
@@ -233,7 +282,7 @@ export class Microphone {
     });
 
     const chunks: Blob[] =[];
-    const socket = new WebSocket('ws://127.0.0.1:8000/ws/practice');
+    const socket = new WebSocket('/ws/practice');
     let nextChunkToSend = 0;
     let recordingEnded = false;
 

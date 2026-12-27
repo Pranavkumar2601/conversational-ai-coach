@@ -3,6 +3,7 @@ import { Component, signal } from '@angular/core';
 import { inject } from '@angular/core';
 import { Microphone } from './audio/microphone';
 import { microphoneLevel } from './audio/microphone-level';
+import { backendSocketUrl } from './backend-url';
 
 // DB Backend
 interface PracticePhrase {
@@ -12,6 +13,11 @@ interface PracticePhrase {
   explanation: string;
   created_at: string;
 }
+
+// api keys setup
+
+type ProviderId = 'gemini' | 'openai' | 'claude' | 'nvidia';
+
 
 @Component({
   selector: 'app-root',
@@ -37,13 +43,54 @@ export class App {
   readonly historyStatus = signal<'idle' | 'loading' | 'loaded' | 'error'>("idle");
   
 
+  readonly providers: {id: ProviderId; label: string} [] =[
+    {id: 'gemini', label: "Gemini"},
+    {id: 'openai', label: "OpenAi"},
+    { id: 'claude', label: 'Claude (Anthropic)' },
+    { id: 'nvidia', label: 'NVIDIA' },
+  ];
+
+  readonly providerKeys = signal<Partial<Record<ProviderId, string>>>({});
+  readonly editingProvider = signal<ProviderId | null>(null);
+  readonly draftKey = signal(' ');
+
+  editKey(provider: ProviderId, input: HTMLInputElement): void {
+  this.draftKey.set('');
+  this.editingProvider.set(provider);
+
+  // Wait until Angular reveals the input before moving keyboard focus.
+  requestAnimationFrame(() => input.focus());
+  }
+
+  confirmKey(provider: ProviderId): void {
+    const key = this.draftKey().trim();
+    if (!key || this.editingProvider() !== provider) return;
+
+    this.providerKeys.update(keys => ({ ...keys, [provider]: key }));
+    this.cancelKeyEdit();
+  }
+
+  cancelKeyEdit(): void {
+    this.draftKey.set('');
+    this.editingProvider.set(null);
+  }
+
+  removeKey(provider: ProviderId): void {
+    this.providerKeys.update(keys => {
+      const updated = { ...keys };
+      delete updated[provider];
+      return updated;
+    });
+    this.cancelKeyEdit();
+  }
+
   async loadHistory(): Promise<void> {
   if (this.historyStatus() === 'loading') return;
 
   this.historyStatus.set('loading');
 
   try {
-    const response = await fetch('http://127.0.0.1:8000/practice/phrases');
+    const response = await fetch('/practice/phrases');
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
     const phrases: PracticePhrase[] = await response.json();
@@ -65,9 +112,7 @@ async deletePhrase(id: number): Promise<void>  {
   this.deleteError.set('');
 
   try {
-    const response = await fetch(
-       `http://127.0.0.1:8000/practice/phrases/${id}`,
-       {method: 'DELETE'}
+    const response = await fetch(`/practice/phrases/${id}`, { method: 'DELETE' }
     );
 
     if (response.status !== 204 && response.status !== 404) {
@@ -91,7 +136,7 @@ async deletePhrase(id: number): Promise<void>  {
 
   async ngOnInit(): Promise<void> {
     try {
-      const response = await fetch('http://127.0.0.1:8000/coach-modes');
+      const response = await fetch('/coach-modes');
       if (!response.ok) throw new Error("Could not load modes");
 
         const modes: {id: string; label:string }[] = await response.json();
@@ -110,7 +155,8 @@ async deletePhrase(id: number): Promise<void>  {
     this.micStatus.set('requesting');
 
     try{
-      await this.microphone.start(this.selectedMode());
+      const geminiKey = this.providerKeys().gemini ?? '';
+      await this.microphone.start(this.selectedMode(),geminiKey);
       this.micStatus.set('listening');
     }catch(error){
       this.micStatus.set('idle');
@@ -128,7 +174,7 @@ async deletePhrase(id: number): Promise<void>  {
 
   testConnection(): void{
     
-    const socket = new WebSocket('ws://127.0.0.1:8000/ws/practice');
+    const socket = new WebSocket(backendSocketUrl('/ws/practice'));
 
     socket.addEventListener('open', () => {
       socket.send("hello from angular");
@@ -154,7 +200,7 @@ async deletePhrase(id: number): Promise<void>  {
       const response = await fetch(url);
       const recording = await response.blob();
 
-      const socket = new WebSocket('ws://127.0.0.1:8000/ws/practice');
+      const socket = new WebSocket(backendSocketUrl('/ws/practice'));
 
       socket.addEventListener('open', () => {
         console.log('Angular sending:', recording.size, 'bytes');

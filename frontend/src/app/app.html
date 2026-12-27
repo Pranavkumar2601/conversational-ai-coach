@@ -25,9 +25,12 @@
           }
         </select>
       </label>
-      <!-- <button class="tool-button" type="button" popovertarget="studio-tools"> -->
-        <!-- <span aria-hidden="true" class="sliders">☷</span> Tools -->
-      <!-- </button> -->
+      <button type="button" class="tool-button" popovertarget="studio-tools">
+        <span aria-hidden="true" class="gear">⚙</span> Settings
+      </button>
+      <!-- <button class="tool-button" type="button" popovertarget="studio-tools">
+        <span aria-hidden="true" class="sliders">☷</span> Tools
+      </button> -->
     </div>
   </header>
 
@@ -79,31 +82,93 @@
   </footer>
 </main>
 
-<!-- <aside popover id="studio-tools" aria-labelledby="tools-title">
-  <header><h2 id="tools-title">Session tools</h2>
-    <button type="button" popovertarget="studio-tools" popovertargetaction="hide" aria-label="Close tools">✕</button>
-  </header> -->
-  <!-- <section><h3>Practice history</h3>
-    <button type="button" (click)="loadHistory()" [disabled]="historyStatus() === 'loading'">
-      {{ historyStatus() === 'loading' ? 'Loading…' : 'Load practice history' }}
+<aside popover id="studio-tools" aria-labelledby="settings-title">
+  <header>
+    <h2 id="settings-title">Settings</h2>
+    <button
+      type="button"
+      popovertarget="studio-tools"
+      popovertargetaction="hide"
+      aria-label="Close settings"
+    >
+      Close
     </button>
-    @if (deleteError()) { <p class="error" role="alert">{{ deleteError() }}</p> }
-    @if (historyStatus() === 'error') { <p class="error" role="alert">Could not load history. Check FastAPI and try again.</p> }
-    @if (historyStatus() === 'loaded') {
-      @for (phrase of phrases(); track phrase.id) {
-        <article><p><b>You said</b> {{ phrase.original_phrase }}</p>
-          <p><b>Try saying</b> {{ phrase.improved_phrase }}</p><p>{{ phrase.explanation }}</p>
-          <button type="button" [disabled]="deletingPhraseId() !== null" (click)="deletePhrase(phrase.id)">
-            {{ deletingPhraseId() === phrase.id ? 'Deleting…' : 'Delete phrase' }}
+  </header>
+
+<details class="api-keys">
+  <summary>
+    <span>API keys</span>
+    <span class="key-chevron" aria-hidden="true">⌄</span>
+  </summary>
+
+  <p class="key-help">
+    Confirm a key for this tab. Refreshing the page clears it.
+  </p>
+
+  @for (provider of providers; track provider.id) {
+    @let editing = editingProvider() === provider.id;
+    @let configured = !!providerKeys()[provider.id];
+
+    <div class="key-row" [class.is-editing]="editing">
+      <div class="key-heading">
+        <div>
+          <strong>{{ provider.label }}</strong>
+          <small [class.key-set]="configured">
+            {{ configured ? 'Key set' : 'No tab key' }}
+          </small>
+        </div>
+
+        @if (!editing) {
+          <button
+            type="button"
+            class="key-action"
+            [disabled]="starting || live"
+            [attr.aria-label]="(configured ? 'Edit ' : 'Add ') + provider.label + ' key'"
+            (click)="editKey(provider.id, keyInput)"
+          >
+            {{ configured ? 'Edit' : 'Add key' }}
           </button>
-        </article>
-      } @empty { <p>No saved phrases yet.</p> }
-    }
-  </section> -->
-  <!-- @if (playbackUrl(); as url) { -->
-    <!-- <section><h3>Your recording</h3><audio [src]="url" controls></audio>
-      <button type="button" (click)="sendRecording()">Send recording to backend</button>
-    </section> -->
-  <!-- } -->
-  <!-- <section><h3>Connection</h3><button type="button" (click)="testConnection()">Test backend connection</button></section>   -->
-<!-- </aside> -->
+        }
+      </div>
+
+      <div class="key-editor" [hidden]="!editing">
+        <input
+          #keyInput
+          type="password"
+          [attr.aria-label]="provider.label + ' API key'"
+          [placeholder]="configured ? 'Enter replacement key' : 'Enter API key'"
+          [value]="editing ? draftKey() : ''"
+          (input)="draftKey.set(keyInput.value)"
+          (keydown.enter)="confirmKey(provider.id)"
+          (keydown.escape)="$event.preventDefault(); cancelKeyEdit()"
+          autocomplete="off"
+          spellcheck="false"
+        />
+
+        <div class="key-actions">
+          <button type="button" class="key-confirm"
+                  [disabled]="!draftKey().trim()"
+                  (click)="confirmKey(provider.id)">
+            OK
+          </button>
+          <button type="button" (click)="cancelKeyEdit()">Cancel</button>
+
+          @if (configured) {
+            <button type="button" class="key-remove"
+                    (click)="removeKey(provider.id)">
+              Remove
+            </button>
+          }
+        </div>
+      </div>
+    </div>
+  }
+</details>
+
+  <section aria-labelledby="session-tools-title">
+    <h3 id="session-tools-title">Session tools</h3>
+    <button type="button" (click)="testConnection()">
+      Test backend connection
+    </button>
+  </section>
+</aside>
