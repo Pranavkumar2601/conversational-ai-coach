@@ -3,6 +3,7 @@ import { Component, signal } from '@angular/core';
 import { inject } from '@angular/core';
 import { Microphone } from './audio/microphone';
 import { microphoneLevel } from './audio/microphone-level';
+import { backendSocketUrl } from './backend-url';
 
 // DB Backend
 interface PracticePhrase {
@@ -89,7 +90,7 @@ export class App {
   this.historyStatus.set('loading');
 
   try {
-    const response = await fetch('http://127.0.0.1:8000/practice/phrases');
+    const response = await fetch('/practice/phrases');
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
     const phrases: PracticePhrase[] = await response.json();
@@ -111,9 +112,7 @@ async deletePhrase(id: number): Promise<void>  {
   this.deleteError.set('');
 
   try {
-    const response = await fetch(
-       `http://127.0.0.1:8000/practice/phrases/${id}`,
-       {method: 'DELETE'}
+    const response = await fetch(`/practice/phrases/${id}`, { method: 'DELETE' }
     );
 
     if (response.status !== 204 && response.status !== 404) {
@@ -137,7 +136,7 @@ async deletePhrase(id: number): Promise<void>  {
 
   async ngOnInit(): Promise<void> {
     try {
-      const response = await fetch('http://127.0.0.1:8000/coach-modes');
+      const response = await fetch('/coach-modes');
       if (!response.ok) throw new Error("Could not load modes");
 
         const modes: {id: string; label:string }[] = await response.json();
@@ -175,7 +174,7 @@ async deletePhrase(id: number): Promise<void>  {
 
   testConnection(): void{
     
-    const socket = new WebSocket('ws://127.0.0.1:8000/ws/practice');
+    const socket = new WebSocket(backendSocketUrl('/ws/practice'));
 
     socket.addEventListener('open', () => {
       socket.send("hello from angular");
@@ -201,7 +200,7 @@ async deletePhrase(id: number): Promise<void>  {
       const response = await fetch(url);
       const recording = await response.blob();
 
-      const socket = new WebSocket('ws://127.0.0.1:8000/ws/practice');
+      const socket = new WebSocket(backendSocketUrl('/ws/practice'));
 
       socket.addEventListener('open', () => {
         console.log('Angular sending:', recording.size, 'bytes');

@@ -2,6 +2,7 @@ import { signal,Injectable } from '@angular/core';
 import { sample, single } from 'rxjs';
 import { webSocket } from 'rxjs/webSocket';
 import { stopMicLevel, watchMicLevel } from './microphone-level';
+import { backendSocketUrl } from '../backend-url';
 
 @Injectable({
   providedIn: 'root',
@@ -79,7 +80,7 @@ export class Microphone {
       // };
       // const pcmSocket = new WebSocket('ws://127.0.0.1:8000/ws/practice');
       // const pcmSocket = new WebSocket('ws://127.0.0.1:8000/ws/voice');
-      const voiceUrl = new URL('ws://127.0.0.1:8000/ws/voice');
+      const voiceUrl = backendSocketUrl('/ws/voice');
       voiceUrl.searchParams.set('mode', mode);
       const pcmSocket = new WebSocket(voiceUrl);
       pcmSocket.binaryType = 'arraybuffer';
@@ -281,7 +282,7 @@ export class Microphone {
     });
 
     const chunks: Blob[] =[];
-    const socket = new WebSocket('ws://127.0.0.1:8000/ws/practice');
+    const socket = new WebSocket('/ws/practice');
     let nextChunkToSend = 0;
     let recordingEnded = false;
 

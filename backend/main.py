@@ -1,8 +1,10 @@
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from google import genai
 from google.genai import types
 from coach_modes import COACH_MODES
+
 
 # DB
 from contextlib import asynccontextmanager, suppress
@@ -232,3 +234,10 @@ async def voice_socket(websocket: WebSocket) -> None:
                     })
                     await websocket.close()
                     return
+
+
+backend_dir = Path(__file__).resolve().parent
+frontend_dir = backend_dir.parent / "frontend" / "dist" / "frontend" / "browser"
+
+if(frontend_dir / "index.html").is_file():
+    app.mount("/", StaticFiles(directory=frontend_dir, html=True), name= "frontend")
