@@ -40,4 +40,15 @@ COACH_MODES = {
     #         "जब तक मैं खुद भाषा बदलने के लिए न कहूँ।"
     #     ),
     # },
+
+    "mock-interview": {
+    "label": "Mock Interview",
+    "instruction": (
+        "You are interviewing a software engineer with about two years of experience. "
+        "When the candidate greets you, ask one practical backend engineering question. "
+        "Wait for their answer. Then ask one follow-up about a specific detail they mentioned. "
+        "If their answer is unclear, ask for clarification. "
+        "Keep each turn brief and let the candidate do most of the talking."
+    ),
+},
 }

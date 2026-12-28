@@ -258,3 +258,99 @@ h1 { margin: 0; font-size: clamp(32px,5vw,58px); font-weight: 560; line-height: 
 @media (prefers-reduced-motion: reduce) {
   .api-keys .key-chevron { transition: none; }
 }
+
+.workspace-switch {
+  display: inline-flex;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.8rem;
+}
+
+.workspace-switch button {
+  min-height: 40px;
+  padding: 0.4rem 0.85rem;
+  border: 0;
+  border-radius: 0.55rem;
+  background: transparent;
+  color: var(--sub);
+}
+
+.workspace-switch button[aria-pressed='true'] {
+  background: #233343;
+  color: var(--ink);
+}
+
+.interview-workspace {
+  width: min(100%, 48rem);
+  margin: 2rem auto;
+}
+
+.interview-turn {
+  margin-block: 1rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.9rem;
+  background: #101824;
+}
+
+.interview-turn p {
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+
+.current-turn {
+  border-inline-start: 3px solid var(--aqua);
+}
+
+@media (max-width: 760px) {
+  .topbar {
+    flex-wrap: wrap;
+    padding-block: 0.75rem;
+  }
+
+  .workspace-switch {
+    order: 1;
+    width: 100%;
+  }
+
+  .workspace-switch button {
+    flex: 1;
+  }
+}
+
+.studio.interview-mode {
+  grid-template-rows: auto auto 1fr auto;
+}
+
+.interview-mode .stage {
+  min-height: auto;
+  padding-block: 1rem;
+}
+
+.interview-mode .interview-workspace {
+  min-width: 0;
+  margin-block: 0 1.5rem;
+}
+
+@media (max-width: 760px) {
+  .interview-mode .voice-art {
+    width: min(34vw, 8rem);
+    height: auto;
+    aspect-ratio: 1;
+  }
+
+  .interview-mode .stage {
+    gap: 0.65rem;
+  }
+
+  .interview-mode .actions {
+    flex-wrap: wrap;
+  }
+
+  .interview-mode .actions button,
+  .interview-mode .mic {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}

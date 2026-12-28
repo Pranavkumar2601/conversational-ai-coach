@@ -13,5 +13,6 @@ module.exports = {
   '/coach-modes': { target },
   '/health': { target },
   '/practice/**': { target },
+  '/interviews/**':{target},
   '/ws/**': { target, ws: true },
 };

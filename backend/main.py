@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager, suppress
 from pydantic import BaseModel, ConfigDict, Field
 from practice_history import initialize_database, save_phrase, list_phrases,delete_phrase
 from provider_keys import resolve_api_key
+from interview_evaluator import evaluate_answer
 
 import os
 import asyncio
@@ -121,6 +122,7 @@ async def receive_gemini_audio(session, websocket: WebSocket) -> None:
     while True:
         reply_bytes = 0
         latest_turn_total = 0
+        interviewer_text =""
 
         async for response in session.receive():
             usage = response.usage_metadata
@@ -136,6 +138,25 @@ async def receive_gemini_audio(session, websocket: WebSocket) -> None:
                 })
 
             content = response.server_content
+
+            if content and content.input_transcription:
+                fragment = content.input_transcription.text
+                if fragment:
+                    await websocket.send_json({
+                        'type': "candidate-transcript",
+                        "text": fragment,
+                    })
+            if content and content.output_transcription:
+                fragment = content.output_transcription.text
+                if fragment:
+                    starts_turn = not interviewer_text
+                    interviewer_text += fragment
+                    await websocket.send_json({
+                        "type": "interviewer-transcript",
+                        "text": interviewer_text,
+                        "startsTurn": starts_turn,
+                    })
+
             if content and content.interrupted:
                 print("Gemini detected an interruption", flush=True)
                 await websocket.send_json({"type": "playback-interrupted"})
@@ -192,6 +213,10 @@ async def voice_socket(websocket: WebSocket) -> None:
             config=types.LiveConnectConfig(
                 response_modalities=[types.Modality.AUDIO],
                 system_instruction=mode["instruction"],
+                output_audio_transcription=(types.AudioTranscriptionConfig()
+                    if mode_id == 'mock-interview' else None),
+                input_audio_transcription=(types.AudioTranscriptionConfig()
+                    if mode_id == "mock-interview" else None),
                 realtime_input_config=types.RealtimeInputConfig(
                     automatic_activity_detection=types.AutomaticActivityDetection(
                         silence_duration_ms=800,
@@ -235,6 +260,53 @@ async def voice_socket(websocket: WebSocket) -> None:
                     await websocket.close()
                     return
 
+# mock-interview transcript
+
+class InterviewTurnInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    question: str =Field(min_length=1)
+    answer:str = Field(min_length=1)
+
+class InterviewTranscriptInput(BaseModel):
+    turns: list[InterviewTurnInput] = Field(min_length=1)
+
+
+@app.post("/interviews/transcript/check")
+def check_interview_transcript(payload: InterviewTranscriptInput):
+    return {"received_turns": len(payload.turns)}
+
+@app.post("/interviews/evaluate-answer")
+async def evaluate_interview_answer(turn: InterviewTurnInput):
+    try:
+        api_key = resolve_api_key("gemini")
+    except ValueError:
+        raise HTTPException(
+            status_code=503,
+            detail="No Gemini evaluator key is configured.",
+        ) from None
+
+    try:
+        evaluation = await asyncio.wait_for(
+            evaluate_answer(turn.question, turn.answer, api_key),
+            timeout=30,
+        )
+    except TimeoutError:
+        raise HTTPException(
+            status_code=504,
+            detail="Evaluation timed out. Please try again.",
+        ) from None
+    except ValueError:
+        raise HTTPException(
+            status_code=502,
+            detail="The evaluator could not produce a valid assessment.",
+        ) from None
+
+    return {
+        **evaluation.model_dump(),
+        "scored_count": evaluation.scored_count,
+        "average_score": evaluation.average_score,
+    }
 
 backend_dir = Path(__file__).resolve().parent
 frontend_dir = backend_dir.parent / "frontend" / "dist" / "frontend" / "browser"

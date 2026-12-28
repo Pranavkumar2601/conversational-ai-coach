@@ -1,12 +1,21 @@
-import { signal,Injectable } from '@angular/core';
+import { signal,Injectable, computed } from '@angular/core';
 import { sample, single } from 'rxjs';
 import { webSocket } from 'rxjs/webSocket';
 import { stopMicLevel, watchMicLevel } from './microphone-level';
 import { backendSocketUrl } from '../backend-url';
+import { SignalFormControl } from '@angular/forms/signals/compat';
+
+
+interface InterviewTurn{
+  question:string;
+  answer:string;
+}
 
 @Injectable({
   providedIn: 'root',
 })
+
+
 export class Microphone {
 
   // MediaStream represents the live input.
@@ -26,7 +35,61 @@ export class Microphone {
 
   readonly usage = signal<{inputTokens: number | null; outputTokens: number | null; sessionTokens: number;} | null>(null);
 
+  readonly currentQuestion = signal('');
 
+  readonly currentAnswer = signal('');
+
+  private readonly transcriptKey = 'sakha.interviewTranscript.v1';
+
+  // readonly previousTurn = signal<{question:string; answer: string} | null>(null);
+  private readonly completedTurns = signal<InterviewTurn[]>(this.restoreTranscript());
+
+
+  readonly previousTurn = computed(() => {
+    const turns = this.completedTurns();
+    return turns.length ? turns[turns.length -1] : null;
+  });
+
+  readonly interviewTranscript = computed(() => {
+    const question = this.currentQuestion().trim();
+    const answer = this.currentAnswer().trim();
+    const completed = this.completedTurns();
+
+    return question && answer 
+      ? [...completed, {question,answer}]
+      :completed;
+
+  });
+
+  
+
+  private restoreTranscript(): InterviewTurn[] {
+    try {
+      const raw = sessionStorage.getItem(this.transcriptKey);
+      if (!raw) return [];
+
+      const turns: unknown = JSON.parse(raw);
+      if (!Array.isArray(turns)) return [];
+
+      return turns.filter((turn): turn is InterviewTurn =>
+        turn !== null &&
+        typeof turn === 'object' &&
+        typeof turn.question === 'string' &&
+        typeof turn.answer === 'string'
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  private saveTranscript(turns: InterviewTurn[]): void {
+    try {
+      sessionStorage.setItem(this.transcriptKey, JSON.stringify(turns));
+    } catch {
+      // The in-memory transcript is still available if browser storage is full or disabled.
+    }
+  }
+  
   async start(mode: string, geminiKey = ''): Promise<void> {
     let nextPlaybackTime =0;
 
@@ -36,6 +99,9 @@ export class Microphone {
     if(this.stream) return;
 
     this.usage.set(null); //resets meter
+    this.currentQuestion.set('');
+    this.currentAnswer.set('');
+    this.completedTurns.set([]);
 
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio : true,
@@ -223,6 +289,53 @@ export class Microphone {
         }
 
         const summary = JSON.parse(event.data);
+  //         console.log('[voice-debug-v2]', summary.type, {
+  //   startsTurn: summary.startsTurn,
+  //   textLength: typeof summary.text === 'string' ? summary.text.length : 0,
+  // });
+        
+
+        if (
+          summary.type === 'interviewer-transcript' &&
+          typeof summary.text === 'string'
+        ) {
+          if (summary.startsTurn === true) {
+            const question = this.currentQuestion();
+            
+            const answer = this.currentAnswer();
+
+            if (question.trim() && answer.trim()) {
+              this.completedTurns.update(turns => [...turns, { question,answer}]);
+            }
+//             console.log('[next question]', {
+//   answerBeingMovedChars: this.currentAnswer().length,
+//   atMs: Math.round(performance.now()),
+// });
+            this.currentAnswer.set('');
+          }
+
+          // Every fragment carries the full question text received so far.
+          this.currentQuestion.set(summary.text);
+          return;
+        }
+
+        if (
+          summary.type === 'candidate-transcript' &&
+          typeof summary.text === 'string'
+        ) {
+          // Ignore the opening greeting before the first question appears.
+          if (this.currentQuestion()) {
+            this.currentAnswer.update(answer => answer + summary.text);
+            this.saveTranscript(this.interviewTranscript());
+            // console.log('[answer applied]', {
+          //   fragmentChars: summary.text.length,
+          //   currentAnswerChars: this.currentAnswer().length,
+          //   previousAnswerChars: this.previousTurn()?.answer.length ?? 0,
+          //   atMs: Math.round(performance.now()),
+          // });  
+          }
+          return;
+        }
 
         if (summary.type === 'usage-update') {
           this.usage.set({
@@ -246,6 +359,12 @@ export class Microphone {
           return;
         }
         if (summary.type === 'recording-complete') {
+          if(mode === 'mock-interview') {
+            const turns = this.interviewTranscript();
+            if(turns.length >0) {
+              this.saveTranscript(turns);
+            }
+          }
           console.log('PCM bytes sent:', bytesSent);
           console.log('PCM bytes received by Python:', summary.total_bytes);
           console.log('Gemini reply bytes received by Angular:', replyBytesReceived);
