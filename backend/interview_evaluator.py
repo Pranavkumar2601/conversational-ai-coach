@@ -1,10 +1,11 @@
 import json
 import os
+import httpx
 from typing import Annotated, Literal
 
 from google import genai
 from google.genai import types
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
 # Shared validation rules
@@ -180,16 +181,114 @@ async def evaluate_answer(
     if not response.text:
         raise ValueError("The evaluator returned no assessment.")
 
-    result = AnswerEvaluation.model_validate_json(response.text)
+    return validate_evaluation(response.text, answer)
+
+
+async def evaluate_answer_nvidia(
+    question: str,
+    answer: str,
+    api_key: str,
+) -> AnswerEvaluation:
+    """Evaluate one answered interview turn using the configured NVIDIA endpoint."""
+    question = question.strip()
+    answer = answer.strip()
+
+    if not question or not answer:
+        raise ValueError("Both a question and a candidate answer are required.")
+
+    base_url = os.getenv("NVIDIA_BASE_URL", "").strip().rstrip("/")
+    model = os.getenv("NVIDIA_EVALUATOR_MODEL", "").strip()
+
+    if not base_url.startswith("https://") or not model:
+        raise RuntimeError(
+            "Set NVIDIA_BASE_URL to an HTTPS URL and configure NVIDIA_EVALUATOR_MODEL."
+        )
+
+    schema = json.dumps(AnswerEvaluation.model_json_schema())
+    instruction = (
+        f"{EVALUATOR_INSTRUCTION}\n"
+        "Return exactly one JSON object matching the following schema. "
+        "Do not wrap it in Markdown.\n"
+        f"{schema}"
+    )
+
+    async with httpx.AsyncClient(timeout=85.0) as client:
+        response = await client.post(
+            f"{base_url}/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}"},
+            json={
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": instruction},
+                    {
+                        "role": "user",
+                        "content": json.dumps(
+                            {"question": question, "answer": answer},
+                            ensure_ascii=False,
+                        ),
+                    },
+                ],
+                "temperature": 0.1,
+                "max_tokens": int(os.environ["NVIDIA_EVALUATOR_MAX_TOKENS"]),
+                "stream": False,
+            },
+        )
+        response.raise_for_status()
+
+    # try:
+    #     raw_json = response.json()["choices"][0]["message"]["content"]
+    # except (KeyError, IndexError, TypeError) as exc:
+    #     raise ValueError("NVIDIA returned an unexpected response format.") from exc
+
+    # if not isinstance(raw_json, str) or not raw_json.strip():
+    #     raise ValueError("NVIDIA returned an empty assessment.")
+
+    # return validate_evaluation(raw_json, answer)
+    try:
+        choice = response.json()["choices"][0]
+        raw_json = choice["message"]["content"]
+        finish_reason = choice.get("finish_reason")
+    except (ValueError, KeyError, IndexError, TypeError):
+        print("[NVIDIA] Unexpected chat response format.", flush=True)
+        raise ValueError("Unexpected NVIDIA response format.") from None
+
+    if isinstance(raw_json, str):
+        raw_json = raw_json.strip()
+
+    print(
+        f"[NVIDIA] finish_reason={finish_reason}, "
+        f"content_chars={len(raw_json) if isinstance(raw_json, str) else 0}, "
+        f"markdown_fence={isinstance(raw_json, str) and raw_json.startswith('```')}",
+        flush=True,
+    )
+
+    if not isinstance(raw_json, str) or not raw_json:
+        raise ValueError("NVIDIA returned empty assessment content.")
+
+    try:
+        return validate_evaluation(raw_json, answer)
+    except ValidationError as exc:
+        for error in exc.errors(include_input=False, include_url=False):
+            print(
+                f"[NVIDIA] field={error['loc']} error={error['type']}",
+                flush=True,
+            )
+        raise
+    except ValueError as exc:
+        # Our quote validator names the dimension without logging the answer.
+        print(f"[NVIDIA] {exc}", flush=True)
+        raise
+
+
+def validate_evaluation(raw_json: str, answer: str) -> AnswerEvaluation:
+    result = AnswerEvaluation.model_validate_json(raw_json)
 
     for name in DIMENSION_NAMES:
         dimension = getattr(result, name)
-
         if isinstance(dimension, ScoredDimension):
             if dimension.evidence_quote not in answer:
-                raise ValueError(
-                    f"The evidence quote for '{name}' does not appear "
-                    "in the candidate's answer."
-                )
+                raise ValueError(f"Invalid evidence quote for {name}.")
 
     return result
+
+

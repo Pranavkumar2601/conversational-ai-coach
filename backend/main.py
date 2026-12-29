@@ -1,22 +1,24 @@
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response, HTTPException
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response, HTTPException, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from google import genai
-from google.genai import types
+from google.genai import types, errors as genai_errors
 from coach_modes import COACH_MODES
-
+from typing import Literal
 
 # DB
 from contextlib import asynccontextmanager, suppress
 from pydantic import BaseModel, ConfigDict, Field
 from practice_history import initialize_database, save_phrase, list_phrases,delete_phrase
 from provider_keys import resolve_api_key
-from interview_evaluator import evaluate_answer
+from interview_evaluator import evaluate_answer, evaluate_answer_nvidia
 
 import os
 import asyncio
 from dotenv import load_dotenv
 from  pathlib  import Path
+import httpx 
+
 
 # app = FastAPI(title= "Sakha-bakend")
 @asynccontextmanager
@@ -277,36 +279,55 @@ def check_interview_transcript(payload: InterviewTranscriptInput):
     return {"received_turns": len(payload.turns)}
 
 @app.post("/interviews/evaluate-answer")
-async def evaluate_interview_answer(turn: InterviewTurnInput):
+async def evaluate_interview_answer(
+    turn: InterviewTurnInput,
+    provider: Literal["gemini", "nvidia"] = "gemini",
+    x_gemini_key: str | None = Header(default=None),
+    x_nvidia_key: str | None = Header(default=None),
+):
+    ui_key = x_nvidia_key if provider == "nvidia" else x_gemini_key
+
     try:
-        api_key = resolve_api_key("gemini")
+        api_key = resolve_api_key(provider, ui_key)
     except ValueError:
         raise HTTPException(
-            status_code=503,
-            detail="No Gemini evaluator key is configured.",
+            status_code=400,
+            detail=f"Enter a {provider} key in Settings or configure it on the backend.",
         ) from None
+
+    evaluator = evaluate_answer_nvidia if provider == "nvidia" else evaluate_answer
 
     try:
         evaluation = await asyncio.wait_for(
-            evaluate_answer(turn.question, turn.answer, api_key),
-            timeout=30,
+            evaluator(turn.question, turn.answer, api_key),
+            timeout=90 if provider == 'nvidia' else 45,
         )
-    except TimeoutError:
-        raise HTTPException(
-            status_code=504,
-            detail="Evaluation timed out. Please try again.",
-        ) from None
+    except (TimeoutError, httpx.TimeoutException):
+        raise HTTPException(504, f"{provider} evaluation timed out.") from None
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        if status in (401, 403):
+            raise HTTPException(403, "NVIDIA denied access. Check your key and model access.") from None
+        if status == 429:
+            raise HTTPException(429, "NVIDIA rate limit reached. Try again later.") from None
+        if status == 503:
+            raise HTTPException(503, "NVIDIA is busy. Try again shortly.") from None
+        raise HTTPException(502, f"NVIDIA returned HTTP {status}. Check the configured model and endpoint.") from None
+    except httpx.RequestError:
+        raise HTTPException(502, "Could not reach the NVIDIA endpoint.") from None
+    except genai_errors.ServerError:
+        raise HTTPException(503, "Gemini is temporarily unavailable.") from None
     except ValueError:
-        raise HTTPException(
-            status_code=502,
-            detail="The evaluator could not produce a valid assessment.",
-        ) from None
+        raise HTTPException(502, f"{provider} returned an invalid assessment.") from None
 
     return {
         **evaluation.model_dump(),
         "scored_count": evaluation.scored_count,
         "average_score": evaluation.average_score,
+        "provider": provider,
     }
+
+
 
 backend_dir = Path(__file__).resolve().parent
 frontend_dir = backend_dir.parent / "frontend" / "dist" / "frontend" / "browser"
