@@ -32,6 +32,12 @@ export class App {
   readonly isMuted = this.microphone.isMuted; 
   readonly coachSpeaking = this.microphone.coachSpeaking;
   readonly usage = this.microphone.usage;
+  readonly currentQuestion = this.microphone.currentQuestion;
+  readonly currentAnswer = this.microphone.currentAnswer;
+  readonly previousTurn = this.microphone.previousTurn;
+  readonly interviewTranscript = this.microphone.interviewTranscript;
+  readonly checkingTranscript = signal(false);
+  readonly transcriptCheckMessage = signal('');
   readonly micStatus = signal<'idle' | 'requesting' | 'listening'>('idle');
 
     // mode selection
@@ -41,7 +47,8 @@ export class App {
   readonly phrases = signal<PracticePhrase[]>([]);
   readonly micLevel = microphoneLevel;
   readonly historyStatus = signal<'idle' | 'loading' | 'loaded' | 'error'>("idle");
-  
+  readonly activeTab = signal<'coach'| 'interview'>('coach');
+
 
   readonly providers: {id: ProviderId; label: string} [] =[
     {id: 'gemini', label: "Gemini"},
@@ -82,6 +89,39 @@ export class App {
       return updated;
     });
     this.cancelKeyEdit();
+  }
+
+
+
+  async checkTranscript(): Promise<void> {
+    const turns = this.interviewTranscript();
+    if (this.checkingTranscript() || turns.length === 0) return;
+
+    this.checkingTranscript.set(true);
+    this.transcriptCheckMessage.set('');
+
+    try {
+      const response = await fetch('/interviews/transcript/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ turns }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      const result: { received_turns: number } = await response.json();
+      this.transcriptCheckMessage.set(
+        `Backend received ${result.received_turns} answered turns.`,
+      );
+    } catch {
+      this.transcriptCheckMessage.set(
+        'Could not verify the transcript. Check the request in the Network tab.',
+      );
+    } finally {
+      this.checkingTranscript.set(false);
+    }
   }
 
   async loadHistory(): Promise<void> {
@@ -140,8 +180,9 @@ async deletePhrase(id: number): Promise<void>  {
       if (!response.ok) throw new Error("Could not load modes");
 
         const modes: {id: string; label:string }[] = await response.json();
-        this.coachModes.set(modes);
-        this.selectedMode.set(modes[0]?.id ?? '');
+        const practiceModes = modes.filter(mode => mode.id !== 'mock-interview');
+        this.coachModes.set(practiceModes);
+        this.selectedMode.set(practiceModes[0]?.id ?? '');
     }catch {
       this.modeLoadError.set('Could not load coach modes. Check backend and refresh.');
     }
@@ -156,7 +197,8 @@ async deletePhrase(id: number): Promise<void>  {
 
     try{
       const geminiKey = this.providerKeys().gemini ?? '';
-      await this.microphone.start(this.selectedMode(),geminiKey);
+      const modeId = this.activeTab() === 'interview' ? 'mock-interview' : this.selectedMode();
+      await this.microphone.start(modeId,geminiKey);
       this.micStatus.set('listening');
     }catch(error){
       this.micStatus.set('idle');
