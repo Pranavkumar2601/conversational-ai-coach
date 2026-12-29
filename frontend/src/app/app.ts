@@ -14,6 +14,20 @@ interface PracticePhrase {
   created_at: string;
 }
 
+type DimensionResult =
+  | { status: 'scored'; score: number; reason: string; evidence_quote: string }
+  | { status: 'insufficient_evidence'; reason: string };
+
+interface AnswerScore {
+  relevance: DimensionResult;
+  correctness_or_judgment: DimensionResult;
+  depth: DimensionResult;
+  clarity: DimensionResult;
+  scored_count: number;
+  average_score: number | null;
+  improvement: string | null;
+}
+
 // api keys setup
 
 type ProviderId = 'gemini' | 'openai' | 'claude' | 'nvidia';
@@ -124,6 +138,8 @@ export class App {
     }
   }
 
+
+
   async loadHistory(): Promise<void> {
   if (this.historyStatus() === 'loading') return;
 
@@ -170,6 +186,64 @@ async deletePhrase(id: number): Promise<void>  {
 
 }
 
+readonly evaluationBusy = signal(false);
+readonly evaluationProvider = signal<'gemini' | 'nvidia'>('gemini');
+readonly evaluationError = signal('');
+readonly scoredTurn = signal<{
+  question: string;
+  answer: string;
+  result: AnswerScore;
+} | null>(null);
+
+  async evaluateTurn(turn: { question: string; answer: string }): Promise<void> {
+    if (this.evaluationBusy()) return;
+
+    this.evaluationBusy.set(true);
+    this.evaluationError.set('');
+    this.scoredTurn.set(null);
+
+    try {
+      const provider = this.evaluationProvider();
+      const headers = new Headers({ 'Content-Type': 'application/json' });
+      const key = this.providerKeys()[provider];
+
+      if (key) {
+        headers.set(provider === 'nvidia' ? 'X-Nvidia-Key' : 'X-Gemini-Key', key);
+      }
+
+      const response = await fetch(`/interviews/evaluate-answer?provider=${provider}`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(turn),
+      });
+
+
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(
+          typeof body?.detail === 'string'
+            ? body.detail
+            : `Evaluation failed (HTTP ${response.status}).`
+        );
+      }
+
+      const result: AnswerScore = await response.json();
+      this.scoredTurn.set({ ...turn, result });
+    } catch (error) {
+      this.evaluationError.set(
+        error instanceof Error ? error.message : 'Could not evaluate this answer.'
+      );
+    } finally {
+      this.evaluationBusy.set(false);
+    }
+  }
+
+  readonly scoreDimensions = [
+  { key: 'relevance', label: 'Relevance' },
+  { key: 'correctness_or_judgment', label: 'Correctness or judgment' },
+  { key: 'depth', label: 'Depth' },
+  { key: 'clarity', label: 'Clarity' },
+] as const;
 
 
   toggleMute():void{this.microphone.toggleMute();} //mute unmute

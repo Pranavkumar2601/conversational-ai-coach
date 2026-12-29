@@ -137,22 +137,87 @@
           Review interview transcript ({{ interviewTranscript().length }} answered)
         </summary>
 
+        <label>
+            Evaluation provider
+            <select
+              #evaluatorSelect
+              [value]="evaluationProvider()"
+              [disabled]="evaluationBusy()"
+              (change)="evaluationProvider.set(
+                evaluatorSelect.value === 'nvidia' ? 'nvidia' : 'gemini'
+              )"
+            >
+              <option value="gemini">Gemini</option>
+              <option value="nvidia">NVIDIA · Nemotron</option>
+            </select>
+          </label>
+
         <ol>
           @for (turn of interviewTranscript(); track $index) {
             <li>
               <p><strong>Question:</strong> {{ turn.question }}</p>
               <p><strong>Your answer:</strong> {{ turn.answer }}</p>
+              <button type="button"
+        [disabled]="evaluationBusy()"
+        (click)="evaluateTurn(turn)">
+                      Evaluate answer
+              </button>
+
+              @if (scoredTurn(); as scored) {
+                @if (scored.question === turn.question && scored.answer === turn.answer) {
+                  <p>
+                    <strong>Score:</strong> {{ scored.result.average_score ?? 'Partial' }}
+                    @if (scored.result.average_score !== null) { / 5 }
+                    · {{ scored.result.scored_count }} of 4 dimensions scored
+                  </p>
+
+                  <details>
+                    <summary>Why this score?</summary>
+
+                    @for (dimension of scoreDimensions; track dimension.key) {
+                      @let item = scored.result[dimension.key];
+
+                      <section>
+                        <h4>
+                          {{ dimension.label }} ·
+                          @if (item.status === 'scored') {
+                            {{ item.score }} / 5
+                          } @else {
+                            Insufficient evidence
+                          }
+                        </h4>
+
+                        <p>{{ item.reason }}</p>
+
+                        @if (item.status === 'scored') {
+                          <blockquote>{{ item.evidence_quote }}</blockquote>
+                        }
+                      </section>
+                    }
+                  </details>
+
+                  @if (scored.result.improvement) {
+                    <p><strong>Try next time:</strong> {{ scored.result.improvement }}</p>
+                  }
+                }
+              }
             </li>
           }
         </ol>
-        <button type="button"
+        @if (evaluationBusy()) {
+          <p role="status">Evaluating your answer…</p>
+        }
+        @if (evaluationError()) {
+          <p role="alert">{{ evaluationError() }}</p>
+        }
+        <!-- <button type="button"
         [disabled]="checkingTranscript()"
         (click)="checkTranscript()">
             {{ checkingTranscript() ? 'Checking…' : 'Verify transcript' }}
-          </button>
+          </button> -->
 
-          <p role="status">{{ transcriptCheckMessage() }}</p>
-      </details>
+          <!-- <p role="status">{{ transcriptCheckMessage() }}</p> -->
+        </details>
     }
   </section>
 }
